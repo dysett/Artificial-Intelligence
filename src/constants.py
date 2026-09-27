@@ -1,0 +1,44 @@
+"""Rules, explainable search weights, and visual settings (no Pygame imports)."""
+
+ROWS = 6
+COLUMNS = 7
+CONNECT = 4
+EMPTY = 0
+HUMAN = 1
+AI = 2
+CENTER_COLUMN = COLUMNS // 2
+MOVE_ORDER = (3, 2, 4, 1, 5, 0, 6)
+
+# A terminal score dominates even the sum of all 69 heuristic windows.
+WIN_SCORE = 1_000_000
+DRAW_SCORE = 0
+FOUR_WEIGHT = 10_000
+AI_THREE_WEIGHT = 100
+AI_TWO_WEIGHT = 10
+HUMAN_THREE_WEIGHT = 120
+HUMAN_TWO_WEIGHT = 12
+CENTER_WEIGHT = 6
+DIFFICULTIES = {"Легкий": 2, "Середній": 4, "Складний": 6}
+DEFAULT_DIFFICULTY = "Середній"
+
+WINDOW_WIDTH = 1120
+WINDOW_HEIGHT = 800
+FPS = 60
+CELL_SIZE = 88
+TOKEN_RADIUS = 33
+BOARD_LEFT = 48
+BOARD_TOP = 196
+BOARD_WIDTH = COLUMNS * CELL_SIZE
+BOARD_HEIGHT = ROWS * CELL_SIZE
+DROP_DURATION = 0.42
+
+BACKGROUND = (13, 21, 38)
+PANEL = (23, 35, 57)
+BOARD_COLOR = (35, 65, 112)
+HOLE_COLOR = (11, 23, 43)
+TEXT = (237, 243, 252)
+MUTED = (150, 168, 193)
+ACCENT = (73, 211, 177)
+HUMAN_COLOR = (250, 191, 73)
+AI_COLOR = (240, 98, 120)
+WIN_HIGHLIGHT = (246, 255, 251)
