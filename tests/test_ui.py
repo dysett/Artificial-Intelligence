@@ -12,7 +12,7 @@ import pygame
 import pytest
 
 from src.constants import AI, BOARD_LEFT, BOARD_TOP, CELL_SIZE, DROP_DURATION, HUMAN
-from src.ai import SearchCancelled
+from src.ai import SearchCancelled, choose_move
 from src.game import Board, Game
 from src.ui import Application
 
@@ -122,3 +122,47 @@ def test_ui_processes_restart_and_settings_while_ai_worker_runs(app: Application
     assert app.menu
     assert app.session.game.board == Board()
     assert app.session.falling is None
+
+
+def prepare_replay(app: Application) -> None:
+    app.session._search = lambda board, depth, cancel: choose_move(board, 2, cancel)
+    click(app, "first:ai")
+    click(app, "start")
+    deadline = monotonic() + 3
+    while not app.session.replaying and monotonic() < deadline:
+        app.step(0)
+        sleep(0.001)
+    assert app.session.replaying
+
+
+def test_analysis_controls_pause_inspect_skip_and_disable(app: Application) -> None:
+    prepare_replay(app)
+    assert pygame.display.get_caption()[0] == "Чотири в ряд"
+    click(app, "pause")
+    assert app.session.replay_paused
+    app.step(10)
+    assert app.session.falling is None
+    position = (736 + 21, 360)
+    pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=position))
+    app.step(0)
+    assert app.session.replay_candidate.column == 0
+    assert app._candidate_at(position).column == 0
+    assert app._preview_candidate().column == 0
+    click(app, "analysis")
+    assert not app.session.show_analysis
+    assert not app.session.replaying
+    assert app.session.falling is not None
+    assert app._preview_candidate() is None
+    app.step(DROP_DURATION + 0.01)
+    assert app.session.game.turn == HUMAN
+
+
+def test_restart_during_ui_replay_never_adds_old_move(app: Application) -> None:
+    prepare_replay(app)
+    app.first_player = HUMAN
+    click(app, "restart")
+    app.step(10)
+    assert app.session.game.board == Board()
+    assert app.session.falling is None
+    assert app.session.analysis is None
+    assert app.session.can_human_play

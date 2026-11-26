@@ -16,7 +16,7 @@ os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 import pygame
 
 from src.ai import choose_move
-from src.constants import AI, HUMAN
+from src.constants import AI, HARD_TIME_LIMIT, HUMAN
 from src.game import Board, Game
 from src.ui import Application
 
@@ -69,6 +69,25 @@ Thread(target=close_window, daemon=True).start()
         app.session.stats = choose_move(board, 4).stats
         app.draw()
         pygame.image.save(app.screen, str(output / "game.png"))
+        result = choose_move(board, 4)
+        app.session.game = Game(board, AI)
+        app.session.analysis = result
+        app.session.analysis_board = board
+        app.session.stats = result.stats
+        app.session.replaying = True
+        app.session.replay_paused = True
+        app.draw()
+        pygame.image.save(app.screen, str(output / "analysis.png"))
+        updates = []
+        choose_move(board, 9, iterative=True, time_limit=HARD_TIME_LIMIT, progress=updates.append)
+        app.session._clear_analysis()
+        app.session.difficulty = "Складний"
+        app.session.analysis_board = board
+        app.session.progress = next(update for update in reversed(updates)
+                                    if update.current_column is not None and update.candidates)
+        app.draw()
+        pygame.image.save(app.screen, str(output / "search-progress.png"))
+        app.session._clear_analysis()
         for name, winner in (("human-win", HUMAN), ("ai-win", AI)):
             board = Board()
             for column in range(4):
@@ -83,7 +102,7 @@ Thread(target=close_window, daemon=True).start()
         pygame.image.save(app.screen, str(output / "draw.png"))
     finally:
         app.close()
-    print(f"Знімки п'яти екранів: {output}")
+    print(f"Знімки семи екранів: {output}")
 
 
 if __name__ == "__main__":

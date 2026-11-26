@@ -4,7 +4,7 @@ from time import monotonic, sleep
 
 import pytest
 
-from src.ai import SearchCancelled, SearchResult, SearchStats, choose_move
+from src.ai import SearchCancelled, SearchProgress, SearchResult, SearchStats, choose_move
 from src.constants import AI, DIFFICULTIES, HUMAN
 from src.game import Board, Game
 from src.session import GameSession
@@ -252,4 +252,124 @@ def test_worker_failure_is_visible_and_can_be_restarted(caplog: pytest.LogCaptur
         assert session.error is None
         assert session.can_human_play
     finally:
+        session.close()
+
+
+def wait_for_replay(session: GameSession) -> None:
+    deadline = monotonic() + 3
+    while not session.replaying and monotonic() < deadline:
+        session.poll()
+        sleep(0.001)
+    assert session.replaying, session.error
+
+
+def test_analysis_replay_blocks_moves_pauses_and_commits_only_once() -> None:
+    calls = []
+
+    def search(board, depth, cancel):
+        calls.append(board)
+        return choose_move(board, 2, cancel)
+
+    session = GameSession(search)
+    try:
+        session.show_analysis = True
+        session.new_game(first_player=AI)
+        wait_for_replay(session)
+        assert session.status == "Показ аналізу ШІ..."
+        assert session.game.board == Board()
+        assert not session.human_move(0)
+        for _ in range(5):
+            session.poll()
+        assert len(calls) == 1
+        session.inspect_candidate(0)
+        assert session.replay_paused
+        assert session.replay_candidate.column == 0
+        session.advance_analysis(100)
+        assert session.game.board == Board()
+        assert session.falling is None
+        session.skip_analysis()
+        token = session.falling
+        assert token is not None
+        session.skip_analysis()
+        assert session.falling is token
+        assert session.finish_animation(token)
+        assert not session.finish_animation(token)
+        assert session.game.turn == HUMAN
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("destination", ["restart", "settings"])
+def test_reset_during_replay_discards_every_visual_state(destination: str) -> None:
+    session = GameSession(lambda board, depth, cancel: choose_move(board, 2, cancel))
+    try:
+        session.show_analysis = True
+        session.new_game(first_player=AI)
+        wait_for_replay(session)
+        if destination == "restart":
+            session.new_game(first_player=HUMAN)
+        else:
+            session.show_settings()
+        session.advance_analysis(100)
+        session.poll()
+        assert session.game.board == Board()
+        assert not session.replaying
+        assert session.analysis is None
+        assert session.analysis_board is None
+        assert session.progress is None
+        assert session.falling is None
+    finally:
+        session.close()
+
+
+def test_auto_replay_finishes_and_next_human_move_clears_preview() -> None:
+    session = GameSession(lambda board, depth, cancel: choose_move(board, 2, cancel))
+    try:
+        session.show_analysis = True
+        session.new_game(first_player=AI)
+        wait_for_replay(session)
+        session.advance_analysis(100)
+        assert not session.replaying
+        assert session.falling is not None
+        session.finish_animation(session.falling)
+        assert session.analysis is not None
+        assert session.human_move(1)
+        assert session.analysis is None
+        assert session.analysis_board is None
+    finally:
+        session.close()
+
+
+def test_old_progress_cannot_reappear_after_restart() -> None:
+    entered, release = Event(), Event()
+
+    def search(board, depth, cancel):
+        entered.set()
+        assert release.wait(3)
+        return choose_move(board, 2)
+
+    session = GameSession(search)
+    try:
+        session.show_analysis = True
+        session.new_game(first_player=AI)
+        session.poll()
+        assert entered.wait(2)
+        task = session._task
+        assert task is not None
+        update = SearchProgress(2, 9, 100, 10, 25, 5, (), 3)
+        task.updates.put_nowait(update)
+        session.poll()
+        assert session.progress is update
+        session.new_game(first_player=HUMAN)
+        task.updates.put_nowait(update)
+        session.poll()
+        assert session.progress is None
+        release.set()
+        task.future.result(timeout=2)
+        session.poll()
+        assert session.analysis is None
+        assert not session.replaying
+        assert session.game.board == Board()
+    finally:
+        release.set()
         session.close()

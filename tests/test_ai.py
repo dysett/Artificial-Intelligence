@@ -1,4 +1,6 @@
 from threading import Event
+from random import Random
+from functools import cache
 
 import pytest
 
@@ -171,3 +173,144 @@ def test_ai_completes_diagonal_win(direction: str) -> None:
     result = choose_move(board, 4)
     assert result.column == 3
     assert board.drop(result.column, AI).winner == AI
+
+
+def test_every_reported_variation_is_legal_and_board_is_unchanged() -> None:
+    board = Board().drop(3, HUMAN).drop(2, AI).drop(4, HUMAN)
+    snapshot = board.cells
+    result = choose_move(board, 5)
+    assert {choice.column for choice in result.candidates} == set(board.legal_moves())
+    assert result.stats.cache_hits > 0
+    assert board.cells is snapshot
+    for choice in result.candidates:
+        position = board
+        assert choice.line[0] == choice.column
+        assert len(choice.line) <= result.stats.depth
+        for ply, column in enumerate(choice.line):
+            assert not position.is_terminal
+            assert column in position.legal_moves()
+            position = position.drop(column, AI if ply % 2 == 0 else HUMAN)
+
+
+def test_root_bounds_are_honest_compared_with_full_search() -> None:
+    board = Board().drop(3, HUMAN).drop(2, AI).drop(4, HUMAN)
+    result = choose_move(board, 3)
+    for choice in result.candidates:
+        exact, _ = _unpruned(board.drop(choice.column, AI), 2, HUMAN, 1)
+        if choice.bound == "upper":
+            assert exact <= choice.score
+        else:
+            assert exact == choice.score
+
+
+def test_easy_varies_among_safe_moves_and_reports_the_actual_score() -> None:
+    results = [choose_move(Board(), 2, variety=True, rng=Random(seed)) for seed in range(12)]
+    assert len({result.column for result in results}) > 1
+    assert any(result.reason == "easy" for result in results)
+    for result in results:
+        chosen = next(choice for choice in result.candidates if choice.column == result.column)
+        assert chosen.bound == "exact"
+        assert result.stats.score == chosen.score
+        after = Board().drop(result.column, AI)
+        assert all(after.drop(column, HUMAN).winner != HUMAN for column in after.legal_moves())
+
+
+@pytest.mark.parametrize("player", [AI, HUMAN])
+@pytest.mark.parametrize("seed", [0, 1, 3])
+def test_easy_variety_never_overrides_win_or_block(player: int, seed: int) -> None:
+    board = Board()
+    for column in range(3):
+        board = board.drop(column, player)
+    result = choose_move(board, 2, variety=True, rng=Random(seed))
+    assert result.column == 3
+    assert result.reason == ("win" if player == AI else "block")
+
+
+def test_easy_does_not_enable_a_new_immediate_threat() -> None:
+    # A token at (5, 3) would support HUMAN's winning square at (4, 3).
+    cells = [[0] * 7 for _ in range(6)]
+    cells[4][:3] = [HUMAN] * 3
+    cells[5][:3] = [AI, HUMAN, AI]
+    board = Board(cells)
+    for seed in range(10):
+        result = choose_move(board, 2, variety=True, rng=Random(seed))
+        after = board.drop(result.column, AI)
+        assert all(after.drop(column, HUMAN).winner != HUMAN for column in after.legal_moves())
+
+
+@pytest.mark.parametrize("depth", [2, 4])
+def test_unique_threat_is_blocked_even_in_an_already_lost_position(depth: int) -> None:
+    cells = [[0] * 7 for _ in range(6)]
+    for row in (4, 5):
+        cells[row][1:4] = [HUMAN] * 3
+        cells[row][4] = AI
+    board = Board(cells)
+    # Blocking the bottom threat exposes another above it. Still block the
+    # existing threat rather than choosing an unrelated move in a losing tie.
+    result = choose_move(board, depth, variety=True, rng=Random(0))
+    assert result.column == 0
+    assert result.reason == "block"
+
+
+def test_iterative_deepening_matches_fixed_depth_and_reports_live_progress() -> None:
+    updates = []
+    board = Board().drop(3, HUMAN)
+    iterative = choose_move(board, 5, iterative=True, progress=updates.append)
+    fixed = choose_move(board, 5)
+    assert iterative.column == fixed.column
+    assert iterative.stats.score == fixed.stats.score
+    assert iterative.stats.depth == 5
+    assert {update.depth for update in updates} == {1, 2, 3, 4, 5}
+    assert updates[-1].current_column is None
+    assert updates[-1].candidates == iterative.candidates
+    assert updates[0].candidates == ()  # Earlier snapshots stay immutable.
+    assert all(a.nodes <= b.nodes for a, b in zip(updates, updates[1:]))
+
+
+def test_timeout_keeps_a_complete_iteration_and_tactical_fallback() -> None:
+    updates = []
+    result = choose_move(Board(), 9, iterative=True, time_limit=0.000001,
+                         progress=updates.append)
+    assert result.stats.depth == 1
+    assert len(result.candidates) == 7
+    assert updates[-1].depth == 1
+    for player in (HUMAN, AI):
+        board = Board()
+        for col in range(3):
+            board = board.drop(col, player)
+        result = choose_move(board, 9, iterative=True, time_limit=0.000001)
+        assert result.column == 3
+
+
+def test_transposition_cache_matches_unpruned_search_at_depth_four() -> None:
+    board = Board().drop(0, HUMAN).drop(1, AI).drop(2, HUMAN)
+    exact, _ = _unpruned(board, 4, AI)
+    result = choose_move(board, 4)
+    assert result.stats.score == exact
+    assert result.stats.cache_hits > 0
+
+
+def test_hard_finds_a_forced_win_beyond_medium_horizon() -> None:
+    board = Board()
+    for ply, col in enumerate((1, 1, 1, 6, 1, 4, 5, 5, 1, 1, 2, 5, 4, 3, 5, 0, 0, 6, 5)):
+        board = board.drop(col, HUMAN if ply % 2 == 0 else AI)
+    medium = choose_move(board, 4)
+    hard = choose_move(board, 9, iterative=True)
+    assert medium.column == 4
+    assert hard.column == 6
+    assert hard.stats.depth == 7
+    assert hard.stats.score == WIN_SCORE - 7
+
+    @cache
+    def forces_win(position: Board, turn: int, remaining: int) -> bool:
+        # Independent Boolean proof: no heuristic or Alpha/Beta.
+        if position.winner is not None:
+            return position.winner == AI
+        if position.is_draw or remaining == 0:
+            return False
+        children = (forces_win(position.drop(col, turn), HUMAN if turn == AI else AI,
+                               remaining - 1) for col in position.legal_moves())
+        return any(children) if turn == AI else all(children)
+
+    assert forces_win(board.drop(hard.column, AI), HUMAN, 6)
+    assert not forces_win(board.drop(medium.column, AI), HUMAN, 6)
