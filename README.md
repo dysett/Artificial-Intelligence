@@ -5,6 +5,13 @@
 | №1 | Чотири в ряд з ШІ-супротивником | [Запуск гри](main.py), [алгоритм пошуку](docs/AI.md) |
 | №2 | Класифікація родзинок за фотографіями | [Опис і запуск](lab_2_raisin_photos/README.md), [Jupyter Notebook](lab_2_raisin_photos/raisin_photo_classification.ipynb), [навчені моделі](lab_2_raisin_photos/photo_models.joblib) |
 
+## Готові застосунки для Windows x64
+
+- [Завантажити Чотири в ряд](https://github.com/dysett/Artificial-Intelligence/releases/download/v1.0.0/ConnectFour.exe)
+- [Завантажити Класифікацію родзинок](https://github.com/dysett/Artificial-Intelligence/releases/download/v1.0.0/RaisinClassifier.exe)
+
+Відкрийте завантажений файл подвійним клацанням. Класифікатор містить три навчені моделі й тестове фото. Для перевірки свого JPG або PNG натисніть **«Відкрити фото»**.
+
 ## Чотири в ряд (Connect Four) — лабораторна робота №1
 
 Навчальний проєкт для лабораторної роботи №1 з дисципліни **«Основи штучного інтелекту»**.
